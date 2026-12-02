@@ -182,3 +182,46 @@ export function kernelSupportsRootlessOverlayfs(): boolean {
     const minor = parseInt(match[2], 10);
     return major > 5 || (major === 5 && minor >= 11);
 }
+
+/**
+ * Minimal semantic version, used to gate features on the CLI version.
+ */
+export class SemVer {
+    constructor(
+        public readonly major: number,
+        public readonly minor: number,
+        public readonly patch: number,
+    ) {}
+
+    /**
+     * Parses the `Version: <major>.<minor>.<patch>` line printed by `buildah version` and `podman version`.
+     *
+     * @returns the parsed version, or `null` if no version was found.
+     */
+    static parse(output: string): SemVer | null {
+        const match = output.match(/^\s*Version:\s*(\d+)\.(\d+)\.(\d+)/im);
+        if (!match) {
+            return null;
+        }
+        return new SemVer(
+            parseInt(match[1], 10),
+            parseInt(match[2], 10),
+            parseInt(match[3], 10),
+        );
+    }
+
+    /** Returns true if this version is greater than or equal to `other`. */
+    isAtLeast(other: SemVer): boolean {
+        if (this.major !== other.major) {
+            return this.major > other.major;
+        }
+        if (this.minor !== other.minor) {
+            return this.minor > other.minor;
+        }
+        return this.patch >= other.patch;
+    }
+
+    toString(): string {
+        return `${this.major}.${this.minor}.${this.patch}`;
+    }
+}

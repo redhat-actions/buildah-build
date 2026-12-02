@@ -136,6 +136,61 @@ jobs:
         run: |
           podman run --rm ${{ steps.build_image_multiplatform.outputs.image }}:${{ env.IMAGE_TAG }}
 
+  build-multiplatform-containerfile-annotations:
+    name: Build multi-platform image with index annotations (ubuntu-26)
+    env:
+      IMAGE_NAME: hello-world-multiplatform-annotations
+    runs-on: ubuntu-26.04
+
+    steps:
+
+      # Checkout buildah action github repository
+      - name: Checkout Buildah action
+        uses: actions/checkout@v7
+        with:
+          path: "buildah-build"
+
+      - name: Install qemu dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-binfmt
+
+      - name: Create Containerfile
+        run: |
+          cat > Containerfile <<EOF
+
+          FROM docker.io/alpine:3.16
+
+          RUN echo "hello world"
+
+          ENTRYPOINT [ "sh", "-c", "echo -n 'Machine: ' && uname -m && echo -n 'Bits: ' && getconf LONG_BIT && echo 'goodbye world'" ]
+          EOF
+
+      - name: Build Image
+        id: build_image_multiplatform
+        uses: ./buildah-build/
+        with:
+          annotations: org.opencontainers.image.title=${{ github.event.repository.name }}
+          oci: true
+          image: ${{ env.IMAGE_NAME }}
+          tags: ${{ env.IMAGE_TAG }}
+          platforms: linux/amd64, linux/ppc64le
+          containerfiles: |
+            ./Containerfile
+
+      - name: Check index annotations
+        env:
+          MANIFEST: ${{ runner.temp }}/index-manifest.json
+        run: |
+          set -x
+          buildah manifest inspect ${{ steps.build_image_multiplatform.outputs.image }}:${{ env.IMAGE_TAG }} > "$MANIFEST"
+          jq -e '.mediaType == "application/vnd.oci.image.index.v1+json"' "$MANIFEST"
+          jq -e '.annotations["org.opencontainers.image.title"] == "${{ github.event.repository.name }}"' "$MANIFEST"
+
+      - name: Run image
+        run: |
+          podman run --rm ${{ steps.build_image_multiplatform.outputs.image }}:${{ env.IMAGE_TAG }}
+
   build-multiarch-scratch:
     name: Build multi-architecture image from scratch
     env:

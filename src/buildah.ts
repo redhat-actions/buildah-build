@@ -6,7 +6,27 @@
 import * as core from "@actions/core";
 import * as exec from "@actions/exec";
 import CommandResult from "./types";
-import { isStorageDriverOverlay, findFuseOverlayfsPath, getFullImageName, kernelSupportsRootlessOverlayfs } from "./utils";
+import {
+    SemVer, isStorageDriverOverlay, findFuseOverlayfsPath, getFullImageName, kernelSupportsRootlessOverlayfs,
+} from "./utils";
+
+/** Minimum CLI versions that support the `manifest create --annotation` flag. */
+export const MIN_INDEX_ANNOTATIONS_BUILDAH = new SemVer(1, 35, 0);
+export const MIN_INDEX_ANNOTATIONS_PODMAN = new SemVer(5, 0, 0);
+
+/**
+ * Returns whether the CLI supports annotations on a multi-arch image index.
+ *
+ * `buildah manifest create --annotation` requires buildah >= 1.35, and `podman manifest create --annotation`
+ * requires podman >= 5.0. An unknown version is treated as unsupported.
+ */
+export function supportsIndexAnnotations(cliVersion: SemVer | null, usePodman: boolean): boolean {
+    if (cliVersion == null) {
+        return false;
+    }
+    const minVersion = usePodman ? MIN_INDEX_ANNOTATIONS_PODMAN : MIN_INDEX_ANNOTATIONS_BUILDAH;
+    return cliVersion.isAtLeast(minVersion);
+}
 
 export interface BuildahConfigSettings {
     entrypoint?: string[];
@@ -30,11 +50,12 @@ interface Buildah {
     commit(container: string, newImageName: string, useOCI: boolean, squash: boolean): Promise<CommandResult>;
     tag(imageName: string, tags: string[]): Promise<void>;
     manifestRm(manifest: string): Promise<void>;
-    manifestCreate(manifest: string): Promise<void>;
+    manifestCreate(manifest: string, annotations: string[]): Promise<void>;
     manifestAdd(manifest: string, image: string): Promise<void>;
     inspect(image: string): Promise<CommandResult>;
     inspectArch(image: string): Promise<CommandResult>;
     manifestInspectDigest(manifest: string): Promise<string>;
+    version(): Promise<SemVer | null>;
 }
 
 export class BuildahCli implements Buildah {
@@ -302,8 +323,12 @@ export class BuildahCli implements Buildah {
         await this.execute(args, execOptions);
     }
 
-    async manifestCreate(manifest: string): Promise<void> {
+    async manifestCreate(manifest: string, annotations: string[]): Promise<void> {
         const args: string[] = [ "manifest", "create" ];
+        annotations.forEach((annotation) => {
+            args.push("--annotation");
+            args.push(annotation);
+        });
         args.push(manifest);
         core.info(`Creating manifest ${manifest}`);
         await this.execute(args);
@@ -336,6 +361,12 @@ export class BuildahCli implements Buildah {
         const result = await this.execute(args);
         const manifestJson = JSON.parse(result.output);
         return manifestJson.digest as string || "";
+    }
+
+    async version(): Promise<SemVer | null> {
+        const result = await this.execute([ "version" ], { group: true });
+        // Both `buildah version` and `podman version` print a `Version:` line.
+        return SemVer.parse(result.output);
     }
 
     private static convertArrayToStringArg(args: string[]): string {

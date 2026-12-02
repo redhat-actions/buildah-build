@@ -8,7 +8,10 @@ import * as io from "@actions/io";
 import * as fs from "fs";
 import * as path from "path";
 import { Inputs, Outputs } from "./generated/inputs-outputs";
-import { BuildahCli, BuildahConfigSettings } from "./buildah";
+import {
+    BuildahCli, BuildahConfigSettings, MIN_INDEX_ANNOTATIONS_BUILDAH, MIN_INDEX_ANNOTATIONS_PODMAN,
+    supportsIndexAnnotations,
+} from "./buildah";
 import {
     getArch, getPlatform, getContainerfiles, getInputList, splitByNewline,
     isFullImageName, getFullImageName, removeIllegalCharacters,
@@ -47,7 +50,7 @@ export async function run(): Promise<void> {
     }
 
     // print version
-    await cli.execute([ "version" ], { group: true });
+    const cliVersion = await cli.version();
 
     // Check if fuse-overlayfs exists and find the storage driver
     if (!usePodman && !buildahImage) {
@@ -114,6 +117,26 @@ export async function run(): Promise<void> {
         throw new Error("The --platform option may not be used in combination with the --arch option.");
     }
 
+    const isMultiArch = (archs.length > 1) || (platforms.length > 1);
+    const indexAnnotationsSupported = supportsIndexAnnotations(cliVersion, usePodman);
+    if (isMultiArch && useOCI && annotationsList.length > 0 && !indexAnnotationsSupported) {
+        const cliName = usePodman ? "podman" : "buildah";
+        const minVersion = usePodman ? MIN_INDEX_ANNOTATIONS_PODMAN : MIN_INDEX_ANNOTATIONS_BUILDAH;
+        if (cliVersion == null) {
+            core.warning(`Annotations were requested, but the ${cliName} version could not be determined. `
+                + "The image index will not be annotated.");
+        }
+        else {
+            core.warning(`Annotations were requested, but ${cliName} ${cliVersion} does not support annotations on `
+                + `the image index (requires ${cliName} >= ${minVersion}). The image index will not be annotated. `
+                + (usePodman
+                    ? `Upgrade podman to ${MIN_INDEX_ANNOTATIONS_PODMAN} or newer.`
+                    : "Set buildah-image: quay.io/buildah/stable to use a newer buildah."));
+        }
+    }
+    // Index annotations are passed to `manifest create` only when the CLI supports them and OCI output was requested.
+    const indexAnnotations = isMultiArch && useOCI && indexAnnotationsSupported ? annotationsList : [];
+
     const sequential = core.getInput(Inputs.SEQUENTIAL) === "true";
     const builtImage = [];
     if (containerFiles.length !== 0) {
@@ -151,7 +174,7 @@ export async function run(): Promise<void> {
             const manifestName = getFullImageName(normalizedImage, tag);
             // Force-remove existing manifest to prevent errors on recurring build on the same machine
             await cli.manifestRm(manifestName);
-            await cli.manifestCreate(manifestName);
+            await cli.manifestCreate(manifestName, indexAnnotations);
             builtManifest.push(manifestName);
 
             for (const arch of archs) {

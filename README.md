@@ -32,7 +32,7 @@ These inputs apply to both containerfile and scratch builds.
 | image | Name to give to the output image. Refer to the [Image and Tag Inputs](#image-tag-inputs) section. | **Required** - unless all `tags` include image name
 | tags | One or more tags to give the new image. Separate by whitespace. Refer to the [Image and Tag Inputs](#image-tag-inputs) section. | `latest`
 | labels | One or more labels to give the new image. Separate by newline. | None
-| annotations | OCI annotations to add to the image. Separate by newline. For example, `org.opencontainers.image.version=1.5.6`. Only supported by OCI images. | None
+| annotations | OCI annotations to add to the image. Separate by newline. For example, `org.opencontainers.image.version=1.5.6`. Only supported by OCI images. For multi-arch builds, they are also applied to the image index. | None
 | archs | Label the image with this architecture, instead of defaulting to the host architecture. Refer to [Multi arch builds](#multi-arch-builds) for more information. For multiple architectures, separate them by a comma. | None (host architecture)
 | platforms | Label the image with this platform, instead of defaulting to the host platform. Refer to [Multi arch builds](#multi-arch-builds) for more information. For multiple platforms, separate them by a comma. | None (host platform)
 | oci | Build the image using the OCI metadata format, instead of the Docker format. | `false`
@@ -225,6 +225,11 @@ Use the `archs` and `platforms` inputs to build multi-architecture images. When 
 When building for multiple architectures, each architecture is built in parallel for faster builds by default. Set `sequential: true` to run builds one at a time instead. After each build, the action verifies the output image matches the expected architecture.
 
 If multiple tags are provided, multiple equivalent manifests will be created with the given tags.
+
+When building a multi-arch image with `oci: true`, the `annotations` input is also applied to the image index.
+This requires `buildah >= 1.35`, or `podman >= 5.0` when using the podman fallback. On older CLIs the action logs
+a warning and leaves the image index unannotated; with buildah you can set the
+[`buildah-image` input](#using-a-containerized-buildah) (`quay.io/buildah/stable`) to use a newer version.
 
 [`push-to-registry`](https://github.com/redhat-actions/push-to-registry) action can be used to push the generated image manifest.
 

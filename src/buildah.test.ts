@@ -30,9 +30,16 @@ const utilsMock = vi.hoisted(() => ({
     kernelSupportsRootlessOverlayfs: vi.fn(),
 }));
 
-vi.mock("./utils", () => utilsMock);
+vi.mock("./utils", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("./utils")>();
+    return {
+        ...actual,
+        ...utilsMock,
+    };
+});
 
-import { BuildahCli } from "./buildah";
+import { BuildahCli, supportsIndexAnnotations } from "./buildah";
+import { SemVer } from "./utils";
 
 function setExecMock(impl: ExecImpl): void {
     execMockImpl = impl;
@@ -355,5 +362,85 @@ describe("setStorageOptsEnv", () => {
         expect(coreMock.warning).toHaveBeenCalledWith(
             expect.stringContaining("fuse-overlayfs")
         );
+    });
+});
+
+function makeVersionMock(output: string): ExecImpl {
+    return (_executable, args, options) => {
+        if (args[0] === "version") {
+            const listeners = (options as { listeners?: { stdline?: (line: string) => void } })?.listeners;
+            for (const line of output.split("\n")) {
+                listeners?.stdline?.(line);
+            }
+        }
+        return Promise.resolve(0);
+    };
+}
+
+describe("manifestCreate", () => {
+    it("passes index annotations", async () => {
+        const cli = new BuildahCli("/usr/bin/buildah");
+        await cli.manifestCreate(
+            "my-image:latest",
+            [ "org.opencontainers.image.title=buildah-build", "org.opencontainers.image.vendor=redhat" ],
+        );
+
+        const call = findExecCall((c) => c.args[0] === "manifest" && c.args[1] === "create");
+        expect(call?.args).toStrictEqual([
+            "manifest", "create",
+            "--annotation", "org.opencontainers.image.title=buildah-build",
+            "--annotation", "org.opencontainers.image.vendor=redhat",
+            "my-image:latest",
+        ]);
+    });
+
+    it("does not add annotation flags when no annotations are given", async () => {
+        const cli = new BuildahCli("/usr/bin/buildah");
+        await cli.manifestCreate("my-image:latest", []);
+
+        const call = findExecCall((c) => c.args[0] === "manifest" && c.args[1] === "create");
+        expect(call?.args).toStrictEqual([ "manifest", "create", "my-image:latest" ]);
+    });
+});
+
+describe("version", () => {
+    it("parses the buildah version", async () => {
+        setExecMock(makeVersionMock("Version:         1.46.1\nGo Version:      go1.27.3\n"));
+
+        const cli = new BuildahCli("/usr/bin/buildah");
+        expect(await cli.version()).toStrictEqual(new SemVer(1, 46, 1));
+    });
+
+    it("parses the podman client version", async () => {
+        setExecMock(makeVersionMock("Client:        Podman Engine\nVersion:       6.2.0\nAPI Version:   6.2.0\n"));
+
+        const cli = new BuildahCli("/usr/bin/podman", true);
+        expect(await cli.version()).toStrictEqual(new SemVer(6, 2, 0));
+    });
+
+    it("returns null for unparseable output", async () => {
+        setExecMock(makeVersionMock("Client Version:1.32.2\nServer Version:1.36.5\n"));
+
+        const cli = new BuildahCli("/usr/bin/buildah");
+        expect(await cli.version()).toBeNull();
+    });
+});
+
+describe("supportsIndexAnnotations", () => {
+    it("requires buildah 1.35 or newer", () => {
+        expect(supportsIndexAnnotations(new SemVer(1, 34, 9), false)).toBe(false);
+        expect(supportsIndexAnnotations(new SemVer(1, 35, 0), false)).toBe(true);
+        expect(supportsIndexAnnotations(new SemVer(2, 0, 0), false)).toBe(true);
+    });
+
+    it("requires podman 5.0 or newer", () => {
+        expect(supportsIndexAnnotations(new SemVer(4, 9, 9), true)).toBe(false);
+        expect(supportsIndexAnnotations(new SemVer(5, 0, 0), true)).toBe(true);
+        expect(supportsIndexAnnotations(new SemVer(6, 1, 0), true)).toBe(true);
+    });
+
+    it("treats an unknown version as unsupported", () => {
+        expect(supportsIndexAnnotations(null, false)).toBe(false);
+        expect(supportsIndexAnnotations(null, true)).toBe(false);
     });
 });
